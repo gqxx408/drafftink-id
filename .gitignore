@@ -1,0 +1,20 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# 密钥环与身份数据：绝不入库
+/drafftink-id-keys/
+/drafftink-id.sqlite3
+*.pk8
+*.pem
+*.key
+
+# 环境变量
+.env
+.env.*
+!.env.example
+
+# 日志与系统文件
+*.log
+.DS_Store
+Thumbs.db

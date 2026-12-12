@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+defaults:
+  run:
+    working-directory: drafftink-id
+
+jobs:
+  verify:
+    name: Release verify
+    runs-on: ubuntu-latest
+    # id 测试使用 SQLite 内存库，不需要外部 DB / Redis 等 service。
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Clippy (release)
+        run: cargo clippy --release --all-targets -- -D warnings
+
+      - name: Tests (release)
+        run: cargo test --release
+
+      - name: Build (release)
+        run: cargo build --release
