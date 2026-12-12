@@ -2,7 +2,7 @@
 name = "drafftink-id"
 version = "0.1.0"
 edition = "2021"
-license = "AGPL-3.0-only"
+license = "Apache-2.0"
 description = "drafftink 统一身份服务：本地身份源、短 token、能力卡券；Rust + axum"
 
 [dependencies]
