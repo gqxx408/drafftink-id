@@ -24,6 +24,14 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      # 独立仓库后 contracts 是同级 path 依赖，CI 需显式拉取到 ../drafftink-contracts
+      - name: 拉取契约 crate（path 依赖）
+        uses: actions/checkout@v4
+        with:
+          repository: gqxx408/drafftink-contracts
+          path: ../drafftink-contracts
+          fetch-depth: 1
+
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
