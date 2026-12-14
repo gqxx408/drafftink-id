@@ -28,8 +28,16 @@ pub struct AppState {
 }
 
 pub fn router(state: AppState) -> Router {
-    Router::new()
-        .route("/health", get(health))
+    router_inner(state, true)
+}
+
+/// 网关聚合用：不注册 `/health`（由网关统一提供），其余路由与独立部署一致。
+pub fn router_no_health(state: AppState) -> Router {
+    router_inner(state, false)
+}
+
+fn router_inner(state: AppState, include_health: bool) -> Router {
+    let mut r = Router::new()
         .route("/.well-known/drafftink-id.json", get(discovery))
         .route("/.well-known/jwks.json", get(jwks))
         .route("/api/id/keys/rotate", post(rotate_key))
@@ -37,8 +45,11 @@ pub fn router(state: AppState) -> Router {
         .route("/api/id/userinfo", get(userinfo))
         .route("/api/id/capabilities", post(issue_capability))
         .route("/api/id/capabilities/{jti}", get(get_capability))
-        .route("/api/id/capabilities/{jti}/revoke", post(revoke_capability))
-        .with_state(state)
+        .route("/api/id/capabilities/{jti}/revoke", post(revoke_capability));
+    if include_health {
+        r = r.route("/health", get(health));
+    }
+    r.with_state(state)
 }
 
 async fn health() -> Json<HealthDto> {
