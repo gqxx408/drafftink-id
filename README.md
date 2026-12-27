@@ -39,7 +39,7 @@ cargo run --release
 | `ID_ISSUER` | `drafftink-id` | JWT iss |
 | `ID_ACCESS_TTL_SECS` | `900` | access token 有效期 |
 | `ID_CAPABILITY_TTL_SECS` | `3600` | 能力卡券最长有效期 |
-| `ID_ALLOWED_AUDIENCES` | `id,im,drive,homework,mistakes,whiteboard,admin` | 允许的产品受众 |
+| `ID_ALLOWED_AUDIENCES` | `id,im,drive,homework,mistakes,whiteboard,admin,sharing,quickmark` | 允许的产品受众 |
 | `ID_SEED_*` | 无 | 首次启动的可选种子用户 |
 
 `ID_SEED_CLASS_IDS` / `ID_SEED_SUBJECT_IDS` 用逗号分隔；`ID_SEED_STUDENT_ID` 仅家长角色需要。

@@ -1,5 +1,6 @@
 # Rust
 /target/
+/client/target/
 **/*.rs.bk
 
 # 密钥环与身份数据：绝不入库

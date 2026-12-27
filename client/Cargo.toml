@@ -1,0 +1,19 @@
+[package]
+name = "drafftink-id-client"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "drafftink 统一身份验签客户端：JWKS 拉取与 kid 缓存、access/capability 验签、卡券撤销查询；各产品服务端共用"
+
+[dependencies]
+drafftink-contracts = { path = "../../drafftink-contracts" }
+async-trait = "0.1"
+chrono = { version = "0.4", default-features = false, features = ["std", "serde", "clock"] }
+jsonwebtoken = "9"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
