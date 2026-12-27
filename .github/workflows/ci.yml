@@ -56,3 +56,10 @@ jobs:
 
       - name: Build (release)
         run: cargo build --release
+
+      # 共享验签客户端是全产品线唯一验签实现，必须随 id 一起在 CI 中验证。
+      - name: Shared client clippy (release)
+        run: cargo clippy --manifest-path client/Cargo.toml --release --all-targets -- -D warnings
+
+      - name: Shared client tests (release)
+        run: cargo test --manifest-path client/Cargo.toml --release
