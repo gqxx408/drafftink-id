@@ -16,7 +16,9 @@ pub struct Config {
 impl Config {
     pub fn from_env() -> Result<Self, String> {
         let audiences = env::var("ID_ALLOWED_AUDIENCES")
-            .unwrap_or_else(|_| "id,im,drive,homework,mistakes,whiteboard,admin,sharing,quickmark".into())
+            .unwrap_or_else(|_| {
+                "id,im,drive,homework,mistakes,whiteboard,admin,sharing,quickmark".into()
+            })
             .split(',')
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty())
