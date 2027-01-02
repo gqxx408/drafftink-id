@@ -4,7 +4,7 @@ use std::{path::Path, sync::Mutex};
 
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 use chrono::{DateTime, Utc};
-use drafftink_contracts::{Actor, CapabilityClaims, Scope};
+use drafftink_contracts::{Actor, AuditEvent, CapabilityClaims, Scope};
 use password_hash::SaltString;
 use rusqlite::{params, Connection, OptionalExtension};
 use uuid::Uuid;
@@ -24,6 +24,15 @@ pub struct CapabilityRecord {
     pub claims: CapabilityClaims,
     pub revoked_at: Option<DateTime<Utc>>,
     pub created_by: String,
+}
+
+/// 审计查询条件（均可选，limit 在查询时钳制到 1..=500）。
+#[derive(Clone, Debug, Default)]
+pub struct AuditFilter {
+    pub actor: Option<String>,
+    pub action: Option<String>,
+    pub target: Option<String>,
+    pub limit: usize,
 }
 
 pub struct SqliteStore {
@@ -54,9 +63,36 @@ impl SqliteStore {
                revoked_at TEXT,
                created_by TEXT NOT NULL
              );
-             CREATE INDEX IF NOT EXISTS idx_capabilities_sub ON capabilities(sub);",
+             CREATE INDEX IF NOT EXISTS idx_capabilities_sub ON capabilities(sub);
+             CREATE TABLE IF NOT EXISTS audit_log (
+               id TEXT PRIMARY KEY,
+               created_at TEXT NOT NULL,
+               actor TEXT NOT NULL,
+               action TEXT NOT NULL,
+               target TEXT NOT NULL DEFAULT '',
+               result TEXT NOT NULL,
+               detail TEXT
+             );
+             CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_log(created_at);
+             CREATE INDEX IF NOT EXISTS idx_audit_actor ON audit_log(actor, created_at);
+             CREATE INDEX IF NOT EXISTS idx_audit_target ON audit_log(target, created_at);
+             -- 只追加不可改：数据库层拒绝 UPDATE / DELETE，应用侧无法绕过。
+             CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit_log
+             BEGIN SELECT RAISE(ABORT, 'audit_log is append-only'); END;
+             CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit_log
+             BEGIN SELECT RAISE(ABORT, 'audit_log is append-only'); END;",
         )
         .map_err(|_| IdError::Storage)?;
+        // 存量库幂等补列：CREATE TABLE IF NOT EXISTS 不会改已有表结构。
+        match conn.execute(
+            "ALTER TABLE audit_log ADD COLUMN target TEXT NOT NULL DEFAULT ''",
+            [],
+        ) {
+            Ok(_) => {}
+            Err(rusqlite::Error::SqliteFailure(_, Some(msg)))
+                if msg.contains("duplicate column") => {}
+            Err(_) => return Err(IdError::Storage),
+        }
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -195,6 +231,122 @@ impl SqliteStore {
         }
         Ok(())
     }
+
+    /// 写一条审计留痕。只记录主体、动作、对象、时间与必要细节，不含任何令牌或口令。
+    pub fn record_audit(
+        &self,
+        actor: &str,
+        action: &str,
+        target: &str,
+        result: &str,
+        detail: Option<&str>,
+    ) -> IdResult<()> {
+        self.insert_audit(actor, action, target, result, detail, None)
+    }
+
+    /// 追加一条跨产品契约审计事件（校验通过后落库，时间戳由事件自带）。
+    pub fn record_audit_event(&self, event: &AuditEvent) -> IdResult<()> {
+        if !event.is_well_formed() {
+            return Err(IdError::InvalidArgument);
+        }
+        self.insert_audit(
+            &event.actor,
+            &event.action,
+            &event.target,
+            &event.result,
+            event.detail.as_deref(),
+            Some(&event.occurred_at),
+        )
+    }
+
+    fn insert_audit(
+        &self,
+        actor: &str,
+        action: &str,
+        target: &str,
+        result: &str,
+        detail: Option<&str>,
+        occurred_at: Option<&str>,
+    ) -> IdResult<()> {
+        let now = Utc::now().to_rfc3339();
+        self.conn
+            .lock()
+            .map_err(|_| IdError::Storage)?
+            .execute(
+                "INSERT INTO audit_log (id, created_at, actor, action, target, result, detail)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    Uuid::new_v4().simple().to_string(),
+                    occurred_at.unwrap_or(&now),
+                    actor,
+                    action,
+                    target,
+                    result,
+                    detail
+                ],
+            )
+            .map_err(|_| IdError::Storage)?;
+        Ok(())
+    }
+
+    /// 按操作者/动作/对象筛选审计记录，按时间倒序返回（最新在前）。
+    pub fn list_audit(&self, filter: AuditFilter) -> IdResult<Vec<AuditEvent>> {
+        let mut sql = String::from(
+            "SELECT actor, action, target, created_at, result, detail FROM audit_log WHERE 1=1",
+        );
+        let mut bound: Vec<String> = Vec::new();
+        if let Some(actor) = filter.actor.as_deref().filter(|s| !s.is_empty()) {
+            sql.push_str(" AND actor = ?");
+            bound.push(actor.to_string());
+        }
+        if let Some(action) = filter.action.as_deref().filter(|s| !s.is_empty()) {
+            sql.push_str(" AND action = ?");
+            bound.push(action.to_string());
+        }
+        if let Some(target) = filter.target.as_deref().filter(|s| !s.is_empty()) {
+            sql.push_str(" AND target = ?");
+            bound.push(target.to_string());
+        }
+        sql.push_str(" ORDER BY created_at DESC, rowid DESC LIMIT ?");
+        bound.push(filter.limit.clamp(1, 500).to_string());
+        let params: Vec<&dyn rusqlite::ToSql> =
+            bound.iter().map(|s| s as &dyn rusqlite::ToSql).collect();
+        let conn = self.conn.lock().map_err(|_| IdError::Storage)?;
+        let mut stmt = conn.prepare(&sql).map_err(|_| IdError::Storage)?;
+        let rows = stmt
+            .query_map(params.as_slice(), |r| {
+                Ok(AuditEvent {
+                    actor: r.get(0)?,
+                    action: r.get(1)?,
+                    target: r.get(2)?,
+                    occurred_at: r.get(3)?,
+                    result: r.get(4)?,
+                    detail: r.get(5)?,
+                })
+            })
+            .map_err(|_| IdError::Storage)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|_| IdError::Storage)?);
+        }
+        Ok(out)
+    }
+
+    /// 按动作与结果统计留痕条数（供测试与管理端粗查）。
+    pub fn count_audit(&self, action: &str, result: &str) -> IdResult<i64> {
+        let count = self
+            .conn
+            .lock()
+            .map_err(|_| IdError::Storage)?
+            .query_row(
+                "SELECT COUNT(*) FROM audit_log WHERE action = ?1 AND result = ?2",
+                params![action, result],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()
+            .map_err(|_| IdError::Storage)?;
+        Ok(count.unwrap_or(0))
+    }
 }
 
 pub fn hash_password(password: &str) -> IdResult<String> {
@@ -246,5 +398,39 @@ mod tests {
         assert_eq!(found.id, "teacher-1");
         assert_eq!(found.actor.role, ActorRole::Teacher);
         assert!(found.actor.scope.allows_class("class-1"));
+    }
+
+    #[test]
+    fn audit_log_is_append_only_and_filterable() {
+        let store = SqliteStore::open(":memory:").unwrap();
+        let event = AuditEvent {
+            actor: "teacher-1".into(),
+            action: drafftink_contracts::audit_action::ANALYTICS_VIEW_CLASS.into(),
+            target: "class:12".into(),
+            occurred_at: Utc::now().to_rfc3339(),
+            result: drafftink_contracts::RESULT_OK.into(),
+            detail: Some("semester=2026-2027-1".into()),
+        };
+        store.record_audit_event(&event).unwrap();
+        store
+            .record_audit("teacher-1", "login", "session", "ok", None)
+            .unwrap();
+
+        let rows = store
+            .list_audit(AuditFilter {
+                actor: Some("teacher-1".into()),
+                action: Some(event.action.clone()),
+                target: Some("class:12".into()),
+                limit: 20,
+            })
+            .unwrap();
+        assert_eq!(rows, vec![event.clone()]);
+
+        // 数据库触发器阻断 UPDATE / DELETE：应用侧无法篡改或抹除留痕。
+        let conn = store.conn.lock().unwrap();
+        assert!(conn
+            .execute("UPDATE audit_log SET action = 'tampered'", [])
+            .is_err());
+        assert!(conn.execute("DELETE FROM audit_log", []).is_err());
     }
 }
